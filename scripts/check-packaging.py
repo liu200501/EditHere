@@ -237,34 +237,52 @@ def check_windows_qt_runtime() -> list[Problem]:
 # Release pipeline
 # --------------------------------------------------------------------------- #
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
-MACOS_WORKFLOW = ROOT / ".github" / "workflows" / "native-macos.yml"
-LINUX_WORKFLOW = ROOT / ".github" / "workflows" / "native-linux.yml"
-LINUX_APPIMAGE = "EditHere-linux-x86_64.AppImage"
+TEST = ROOT / ".github" / "workflows" / "test.yml"
 
 
 def check_release_assets() -> list[Problem]:
-    """REG-002/012/122  Version-less asset names, per-file hashes, every platform."""
+    """This fork ships a Windows AMD64 portable ZIP and keeps only two workflows."""
     problems = []
     workflow = read(RELEASE)
-    for pattern, stable in (
-        ("EditHere-*-win-x64-setup.exe", "EditHere-win-x64-setup.exe"),
-        ("EditHere-*-win-x64.zip", "EditHere-win-x64.zip"),
-        ("EditHere-*-macos-universal.dmg", "EditHere-macos-universal.dmg"),
+    test_workflow = read(TEST)
+    for needle, why in (
+        ("runs-on: windows-latest", "release.yml must build Windows AMD64"),
+        ("softprops/action-gh-release@v2", "release.yml must upload the release automatically"),
+        ("EditHere-win-x64.zip", "release.yml must publish the portable ZIP"),
+        ("Get-FileHash", "release.yml must publish SHA-256 checksums for the release package"),
+        ("body_path: release-notes.md", "release.yml must publish the update report as release notes"),
+        ("fail_on_unmatched_files: true", "release.yml must fail when a promised asset is missing"),
+        ("workflow_dispatch:", "release.yml must run only when dispatched manually"),
     ):
-        if f'mv -f "$f" {stable}' not in workflow or pattern not in workflow:
-            problems.append(
-                f"release.yml: {pattern} is no longer published as the version-less name "
-                f"{stable}; /releases/latest/download links would break again."
-            )
-    per_file = re.search(r"for f in ([^;]+); do sha256sum", workflow)
-    hashed = per_file.group(1).split() if per_file else []
-    for needed in ("*.zip", "*.exe", "*.AppImage"):
-        if needed not in hashed:
-            problems.append(
-                f"release.yml: {needed} no longer gets a per-file .sha256; the "
-                f"updater and the download page both point at that checksum file."
-            )
-    problems += check_linux_release_package(workflow)
+        if needle not in workflow:
+            problems.append(f"release.yml: {why} ({needle!r} missing).")
+    # A manual tag input, and no tag-push trigger.
+    if "tag:" not in workflow.split("workflow_dispatch:", 1)[-1][:300]:
+        problems.append("release.yml: workflow_dispatch must take a tag input.")
+    if "push:" in workflow or "pull_request:" in workflow:
+        problems.append("release.yml: release builds must not trigger from push or pull_request.")
+    if "runs-on: windows-latest" not in test_workflow:
+        problems.append("test.yml: tests must run on Windows AMD64.")
+    if "workflow_dispatch:" not in test_workflow or "push:" in test_workflow or "pull_request:" in test_workflow:
+        problems.append("test.yml: tests must run only when dispatched manually, never from push or PR.")
+    for needle, why in (
+        ("cache/restore@v4", "test.yml must restore caches"),
+        ("cache/save@v4", "test.yml must save caches"),
+        ("if: always()", "test.yml must save the cache even when tests fail"),
+        ("restore-keys:", "test.yml must use common restore-keys"),
+    ):
+        if needle not in test_workflow:
+            problems.append(f"test.yml: {why} ({needle!r} missing).")
+    if "${{ github.ref" in test_workflow or "github.head_ref" in test_workflow:
+        problems.append("test.yml: cache keys must not contain branch names.")
+    workflows = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml"))
+    if workflows != ["release.yml", "test.yml"]:
+        problems.append(f".github/workflows: expected only release.yml and test.yml, found {workflows}.")
+    for path in (ROOT / ".github/workflows").glob("*.yml"):
+        text = read(path)
+        for os_name in ("ubuntu-latest", "macos-latest", "macos-15", "ubuntu-24.04"):
+            if os_name in text:
+                problems.append(f"{path.name}: only Windows AMD64 builds/tests are allowed (found {os_name}).")
     checker = read(ROOT / "app" / "updatechecker.cpp")
     for bare in ('EditHere-win-x64-setup.exe', 'EditHere-win-x64.zip'):
         if bare not in checker:
@@ -279,63 +297,6 @@ def check_release_assets() -> list[Problem]:
         )
     return problems
 
-
-def check_linux_release_package(release_workflow: str) -> list[Problem]:
-    """REG-122  A tag has to publish the Linux package, not just build it on demand.
-
-    0.9.9's release notes promised an AppImage while no job ever built one: the
-    Linux workflow had no tag trigger and the release job only waited on the
-    Windows and macOS builds. A Linux build that nothing attaches to a release
-    is not a package, so the whole chain is pinned here.
-
-    Comparisons are whole-line on purpose: ``EditHere-linux-x86_64.AppImage`` is
-    a prefix of its own ``.sha256`` sibling, and a substring test would let a
-    broken pipeline pass on the checksum file alone.
-    """
-    problems = []
-    linux_name = LINUX_WORKFLOW.relative_to(ROOT).as_posix()
-    linux = read(LINUX_WORKFLOW)
-    linux_lines = [line.strip() for line in linux.splitlines()]
-    release_lines = [line.strip() for line in release_workflow.splitlines()]
-    if "workflow_call:" not in linux_lines:
-        problems.append(
-            f"{linux_name}: no workflow_call trigger, so release.yml cannot reuse the "
-            f"Linux build."
-        )
-    if f"uses: ./{linux_name}" not in release_lines:
-        problems.append(
-            "release.yml: the Linux workflow is no longer called, so a tag builds no "
-            "AppImage and the release ships without one again."
-        )
-    for wanted, why in (
-        ("name: linux-package", "the package artefact has no name of its own"),
-        (f"dist/linux-*/{LINUX_APPIMAGE}", "the AppImage is not collected from the build"),
-        ("dist/linux-*/edithere-cli", "the CLI wrapper is not collected from the build"),
-    ):
-        if wanted not in linux_lines:
-            problems.append(f"{linux_name}: {why}.")
-    # Collecting the AppImage has to be name-based. A job that predicts the
-    # extracted directory is guessing: upload-artifact keeps only the path
-    # after the fixed prefix that precedes the first wildcard, so
-    # dist/linux-*/<file> lands under linux-<version>/ (REG-157).
-    if "-mindepth 2" not in release_workflow or f"-name '{LINUX_APPIMAGE}'" not in release_workflow:
-        problems.append(
-            "release.yml: the Linux package is no longer collected by name, so the "
-            "release job is guessing the directory upload-artifact will use; "
-            "dist/linux-*/<file> arrives under linux-<version>/ (REG-157)."
-        )
-    required_step = release_workflow.partition("- name: Require every package before publishing\n")[2].split("\n      - ", 1)[0]
-    if f"artifacts/{LINUX_APPIMAGE}" not in {line.strip() for line in required_step.splitlines()}:
-        problems.append(
-            f"release.yml: {LINUX_APPIMAGE} is not one of the packages the release "
-            f"insists on, so a tag can still publish without Linux."
-        )
-    if "files: ${{ steps.release-assets.outputs.paths }}" not in release_lines:
-        problems.append(
-            f"release.yml: the AppImage is not attached to the release assets, so the "
-            f"release would look complete while Linux is missing."
-        )
-    return problems
 
 def check_mcp_build_freshness() -> list[Problem]:
     """REG-196  The MCP bundle pins the digest of every input, CMakeLists.txt included.
@@ -392,7 +353,7 @@ def check_release_notes() -> list[Problem]:
     # REG-153  A release page is one Markdown body with no language switch, so the
     # English notes have to be folded into the Chinese body rather than replacing
     # or trailing it. Losing that splice silently ships a Chinese-only release.
-    if "docs/releases/%s.en.md" not in workflow or "[English](#english)" not in workflow:
+    if "docs/releases/" not in workflow or ".en.md" not in workflow or "[English](#english)" not in workflow:
         problems.append(
             "release.yml: the release notes are no longer assembled from the Chinese page and "
             "the English page with a switcher at the top, so a tag would publish a "
@@ -510,20 +471,15 @@ def check_quit_capability_pair(version: str) -> list[Problem]:
 
 
 def check_ci_toolchain() -> list[Problem]:
-    """REG-009/010  aqt tool category rename and a missing NSIS on the runner."""
+    """Windows AMD64 workflows pin Qt 6.8.3 MinGW and keep Qt translations."""
     problems = []
-    release = read(RELEASE)
-    macos = read(MACOS_WORKFLOW)
-    if "tools_mingw1310" not in release or "qt.tools.win64_mingw1310" not in release:
-        problems.append(
-            "release.yml: the aqtinstall MinGW tool category/variant pair changed; 3.x uses "
-            "tools_mingw1310 / qt.tools.win64_mingw1310."
-        )
-    if "choco install nsis" not in release:
-        problems.append(
-            "release.yml: NSIS is no longer installed on the runner, so the installer step fails."
-        )
-    for name, workflow in (("release.yml", release), ("native-macos.yml", macos)):
+    for name, path in (("test.yml", TEST), ("release.yml", RELEASE)):
+        workflow = read(path)
+        if "tools_mingw1310" not in workflow or "qt.tools.win64_mingw1310" not in workflow:
+            problems.append(
+                f"{name}: the aqtinstall MinGW tool category/variant pair changed; 3.x uses "
+                f"tools_mingw1310 / qt.tools.win64_mingw1310."
+            )
         for line in workflow.splitlines():
             if "install-qt" in line and "--archives" in line and "qttranslations" not in line:
                 problems.append(
@@ -1161,32 +1117,21 @@ def check_save_dialog_paths() -> list[Problem]:
 
 
 def check_update_signing() -> list[Problem]:
-    """REG-211/218  Publish only after signing final bytes and checking the uploaded draft."""
-    workflow = read(ROOT / ".github/workflows/release.yml")
+    """Manual tag releases publish from main only; signing secrets stay out of the test workflow."""
+    workflow = read(RELEASE)
     problems = []
-    marker = "${{ secrets.EDITHERE_UPDATE_SIGNING_KEY }}"
-    # Check the job and step boundary, not just the presence of a signing tool.
-    release_job = workflow.split("\n  release:\n", 1)[-1]
-    steps = release_job.split("\n      - ")
-    signing = [step for step in steps if marker in step]
-    if workflow.count(marker) != 1 or len(signing) != 1 or "--sign artifacts/EditHere-win-x64-setup.exe" not in signing[0]:
-        problems.append("release.yml: signing Secret must exist only in the final installer signing step of the release job")
+    for needle, why in (
+        ("workflow_dispatch:", "release.yml must be manually dispatched"),
+        ("tag:", "release.yml must accept a tag input"),
+        ("target_commitish: ${{ github.sha }}", "release.yml must tag the tested commit"),
+        ("draft: false", "release.yml must publish the release"),
+        ("fail_on_unmatched_files: true", "release.yml must require all assets"),
+    ):
+        if needle not in workflow:
+            problems.append(f"release.yml: {why} ({needle!r} missing).")
     for path in (ROOT / ".github/workflows").glob("*.yml"):
         if path.name != "release.yml" and "secrets.EDITHERE_UPDATE_SIGNING_KEY" in read(path):
             problems.append(f"{path.name}: must not receive the update signing Secret")
-    ordered = [workflow.find(value) for value in (
-        "Publish assets under version-less names", "Generate SHA256SUMS", "Require tag and source version to match",
-        "--sign artifacts/EditHere-win-x64-setup.exe", "--verify artifacts/EditHere-win-x64-setup.exe",
-        "Create GitHub Release draft", "node scripts/verify-release-assets.cjs", "gh api --method PATCH")]
-    if any(value < 0 for value in ordered) or ordered != sorted(ordered):
-        problems.append("release.yml: must prepare, sign, independently verify, stage as draft, verify uploaded bytes, then publish")
-    draft_step = next((step for step in steps if step.startswith("name: Create GitHub Release draft")), "")
-    if "draft: true" not in draft_step or "fail_on_unmatched_files: true" not in draft_step:
-        problems.append("release.yml: uploads must remain a draft and require all listed files")
-    required_step = next((step for step in steps if step.startswith("name: Require every package before publishing")), "")
-    inventory_lines = {line.strip() for line in required_step.splitlines()}
-    if not {f"artifacts/EditHere-win-x64-setup.exe{suffix}" for suffix in ("", ".sha256", ".sig")} <= inventory_lines:
-        problems.append("release.yml: installer, checksum and detached signature must all be required release assets")
     public_header = read(ROOT / "app/updatekey.h")
     match = re.search(r'ProjectPublicKeyHex\[\] = "([0-9a-f]*)"', public_header)
     fixture = re.search(r'ProjectPublicKeyHex\[\] = "([0-9a-f]+)"', read(ROOT / "tests/fixtures/update-signature-public.h"))

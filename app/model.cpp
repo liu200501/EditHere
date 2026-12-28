@@ -2862,7 +2862,15 @@ QImage previewImage(const Document &input, bool canvasOnly) {
     if (qint64(width) * height > MaxPixels || width > 32767 || height > 32767)
         fail(tr("预览图片过大，请保存项目"));
     QImage image(width, height, QImage::Format_ARGB32);
-    image.fill(QColor("#f5f5f7"));
+    // 导出的带批注图片统一使用深色石墨灰底色，方便直接粘贴到深色对话或文档。
+    const QColor background("#1b1d23");
+    const QColor card("#272a33");
+    const QColor cardBorder(255, 255, 255, 18); // rgba(255, 255, 255, 0.07)
+    const QColor title("#f0f2f6");
+    const QColor body("#e4e7ee");
+    const QColor muted("#9ba3b4");
+    const QColor accent("#0a84ff");
+    image.fill(background);
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -2881,7 +2889,8 @@ QImage previewImage(const Document &input, bool canvasOnly) {
         const auto direction = (to - from) / line.length();
         const QPointF normal(-direction.y(), direction.x());
         const double head = std::min(8.0, line.length() * 0.4);
-        const QColor arrow(0, 122, 255, 95);
+        QColor arrow = accent;
+        arrow.setAlpha(95);
         p.setPen(QPen(arrow, 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(arrow);
         p.drawLine(from, to);
@@ -2896,7 +2905,7 @@ QImage previewImage(const Document &input, bool canvasOnly) {
             c = {std::clamp(c.x(), inset, w - inset), std::clamp(c.y(), inset, h - inset)};
         }
         p.setPen(QPen(Qt::white, 2));
-        p.setBrush(QColor("#007aff"));
+        p.setBrush(accent);
         p.drawEllipse(c, 14, 14);
         p.setPen(Qt::white);
         p.setFont(QFont(h2d::latinFontFamily(), 10, QFont::DemiBold));
@@ -2910,14 +2919,14 @@ QImage previewImage(const Document &input, bool canvasOnly) {
     int y = 72, i = 0;
     const double x = (imageWidth + qRound(60 * uiScale)) / uiScale;
     p.setFont(QFont(h2d::cjkFontFamily(), 13, QFont::DemiBold));
-    p.setPen(QColor("#242426"));
+    p.setPen(title);
     p.drawText(x, 44, QString(tr("批注 %1 条")).arg(doc.notes.size()));
     for (const auto &n : doc.notes) {
         const auto layer = std::find_if(doc.embeddedImages.cbegin(), doc.embeddedImages.cend(),
             [&n](const EmbeddedImage &image) { return image.id == n.embeddedImageId; });
         const bool embedded = layer != doc.embeddedImages.cend();
         if (!n.isGlobal && !n.isPoint && !embedded) {
-            p.setPen(QPen(QColor("#007aff"), 2));
+            p.setPen(QPen(accent, 2));
             p.setBrush(Qt::NoBrush);
             p.drawRect(QRectF(QPointF(n.rect.topLeft()) * markerScale + imageOrigin,
                              QSizeF(n.rect.size()) * markerScale));
@@ -2934,11 +2943,11 @@ QImage previewImage(const Document &input, bool canvasOnly) {
             ++i;
             continue;
         }
-        p.setPen(Qt::NoPen);
-        p.setBrush(Qt::white);
+        p.setPen(QPen(cardBorder, 1));
+        p.setBrush(card);
         p.drawRoundedRect(QRectF(x, y, 324, heights[i]), 12, 12);
         badge(QPointF(x + 28, y + 26), i + 1);
-        p.setPen(QColor("#85858b"));
+        p.setPen(muted);
         p.setFont(QFont(h2d::latinFontFamily(), 9));
         QString coords = n.isGlobal ? QString(tr("整体意见")) : n.isPoint ? QString("(%1, %2)").arg(n.point.x()).arg(n.point.y())
                                    : QString("(%1, %2) → (%3, %4)")
@@ -2947,7 +2956,7 @@ QImage previewImage(const Document &input, bool canvasOnly) {
                                          .arg(n.rect.x() + n.rect.width())
                                          .arg(n.rect.y() + n.rect.height());
         p.drawText(x + 52, y + 31, embedded ? QFontMetrics(p.font()).elidedText(layer->name, Qt::ElideRight, 254) : coords);
-        p.setPen(QColor("#242426"));
+        p.setPen(body);
         p.setFont(font);
         p.drawText(QRectF(x + 18, y + 50, 288, heights[i] - 56), Qt::TextWordWrap, n.comment);
         y += heights[i++] + 12;

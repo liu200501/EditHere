@@ -1149,13 +1149,13 @@ class CoreTests : public QObject {
                  large.image.copy(1200, 100, 600, 200).convertToFormat(QImage::Format_ARGB32));
         // The card and its type grow together. Compare the text's geometry;
         // antialiasing and font hinting change how much of a small glyph is dark,
-        // so the number of dark pixels is not proportional to its squared size.
+        // so the number of light ink pixels is not proportional to its squared size.
         const auto textBounds = [](const QImage &image, QRect bounds) {
             QRect ink;
             for (int y = bounds.top(); y <= bounds.bottom(); ++y)
                 for (int x = bounds.left(); x <= bounds.right(); ++x) {
                     const auto color = image.pixelColor(x, y);
-                    if (color.red() < 100 && color.green() < 100 && color.blue() < 100)
+                    if (color.red() > 180 && color.green() > 180 && color.blue() > 180)
                         ink |= QRect(x, y, 1, 1);
                 }
             return ink;
@@ -1177,8 +1177,11 @@ class CoreTests : public QObject {
                  qPrintable(textGeometry));
         QVERIFY2(qAbs((largeText.y() + largeText.height()) / 4.0 - (smallText.y() + smallText.height())) <= textEdgeTolerance,
                  qPrintable(textGeometry));
-        QCOMPARE(first.pixelColor(1020 + 28 - 9, 72 + 26), QColor("#007aff"));
-        QCOMPARE(second.pixelColor((1020 + 28 - 9) * 4, (72 + 26) * 4), QColor("#007aff"));
+        // 深色导出：底色、卡片与强调色都要落在原型的石墨灰配色上。
+        QCOMPARE(first.pixelColor(0, 0), QColor("#1b1d23"));
+        QCOMPARE(first.pixelColor(1050, 175), QColor("#272a33"));
+        QCOMPARE(first.pixelColor(1020 + 28 - 9, 72 + 26), QColor("#0a84ff"));
+        QCOMPARE(second.pixelColor((1020 + 28 - 9) * 4, (72 + 26) * 4), QColor("#0a84ff"));
         // Non-integer UI scales must not resample or subpixel-shift the source.
         auto irregular = fromImage(large.image.copy(0, 0, 1366, 768), "file", "fractional scale");
         const auto fractional = previewImage(irregular);
@@ -1302,7 +1305,7 @@ class CoreTests : public QObject {
         QCOMPARE(markers[2].noteIndex, -1);
         const auto preview = previewImage(doc);
         const auto annotatedAnchor = movementMarkerAnchor(markers[1], 1, image.size()).toPoint() + QPoint(24, 24);
-        QCOMPARE(preview.pixelColor(annotatedAnchor + QPoint(-9, 0)), QColor("#007aff"));
+        QCOMPARE(preview.pixelColor(annotatedAnchor + QPoint(-9, 0)), QColor("#0a84ff"));
         // The linked note's badge moves to the arrow; its old corner has no duplicate circle.
         QCOMPARE(preview.pixelColor(movement.rect.topLeft() + QPoint(17, 17)), QColor(Qt::white));
         const auto bareAnchor = movementMarkerAnchor(markers[0], 1, image.size()).toPoint() + QPoint(24, 24);

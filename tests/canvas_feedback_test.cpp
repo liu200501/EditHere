@@ -144,14 +144,14 @@ class CanvasFeedbackTests : public QObject {
         doc.embeddedImages.append({"logo", "Logo.png", {}, QRectF(40, 30, 30, 20),
                                    {}, layer, "image/png", encodePng(layer), 90});
         const auto preview = previewImage(doc);
-        QCOMPARE(preview.pixelColor(65 + 24 + 8, 25 + 24), QColor("#007aff"));
+        QCOMPARE(preview.pixelColor(65 + 24 + 8, 25 + 24), QColor("#0a84ff"));
         QCOMPARE(preview.pixelColor(55 + 24, 42 + 24), QColor(Qt::red));
         FeedbackExportOptions options;
         options.mode = ImageExportMode::Embedded;
         const auto bundle = buildFeedbackBundle(doc, options);
         const auto companion = QImage::fromData(bundle.files.value(bundle.previewFile), "PNG");
         QCOMPARE(companion.size(), canvas.size());
-        QCOMPARE(companion.pixelColor(65 + 8, 25), QColor("#007aff"));
+        QCOMPARE(companion.pixelColor(65 + 8, 25), QColor("#0a84ff"));
     }
 
     void initTestCase() {
